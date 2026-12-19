@@ -12,11 +12,13 @@ The [two-layer demo](models/full_model.py) maps five input values to four activa
 
 Run `python scripts/summarize_results.py` from the repository root. The script only needs the standard library. It reads the [recorded P1 runs](metrics/advanced_experiments.json) without launching workers or generating proofs.
 
-| Slices with proofs | Request latency | Proof generation | Latency reduction |
-| --- | ---: | ---: | ---: |
-| 8 of 8 | 12,139.24 ms | 11,447.86 ms | Baseline |
-| 4 of 8 | 6,264.66 ms | 5,801.53 ms | 48.39% |
-| 2 of 8 | 3,760.52 ms | 3,638.14 ms | 69.02% |
+| Proofs | Latency | Reduction |
+| --- | ---: | ---: |
+| 8/8 | 12,139.24 ms | Baseline |
+| 4/8 | 6,264.66 ms | 48.39% |
+| 2/8 | 3,760.52 ms | 69.02% |
+
+The baseline covers all eight slices. In row order, proof generation took 11,447.86 ms, 5,801.53 ms and 3,638.14 ms.
 
 These are single requests after worker startup, one normal run per configuration. The faster runs cover fewer slices with proofs. Compare actual counts as well as target ratios. In the four-slice experiment both 25% and 50% selected the first and last slices.
 

@@ -21,7 +21,7 @@ import requests
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PROJECT_ROOT)
 
-PYTHON = r"C:\Users\v-yaolewu\AppData\Local\miniconda3\python.exe"
+PYTHON = sys.executable
 
 from common.utils import sha256_of_list
 
@@ -51,7 +51,7 @@ def start_workers_with_mode(slices_info, visibility_mode, base_port=9001):
         proc = subprocess.Popen(
             cmd, env=env,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
             cwd=PROJECT_ROOT,
         )
         workers.append({"proc": proc, "url": f"http://127.0.0.1:{port}", "slice_id": s["id"]})

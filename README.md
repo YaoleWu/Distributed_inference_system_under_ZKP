@@ -1,113 +1,56 @@
-# 面向分布式推理的零知识证明框架
+# 可验证的分布式推理
 
-> Distributed Inference System under Zero-Knowledge Proofs
+[English](README_EN.md) · [实验记录](metrics/advanced_experiments.json) · [开发报告](DEVELOPMENT_REPORT.md) · [项目设计](PROJECT_PLAN.md)
 
-基于 DSperse 架构的分布式推理可验证性框架。将深度学习模型按层切片分配给多个 Worker 节点推理，每个 Worker 用 EZKL 生成局部 ZKP 证明，Master 通过三层校验体系（外部哈希 + ZKP Proof Linking + 哈希链）验证推理正确性并检测恶意节点。
+当一个模型拆给多台机器运行时，如何检查中间结果？每一步都生成证明，又要付出多少时间？这是我的本科毕业设计。我用 PyTorch 切分模型，用 ONNX Runtime 执行各层，再用 EZKL 记录生成和验证证明的成本。
 
-## 快速开始
+## 一次请求如何执行
 
-### 环境准备
+![协调器把输入交给第一个 Worker，再把中间激活值转发给第二个 Worker。两个 Worker 各自返回计算结果和证明。](docs/pipeline.svg)
+
+[两层示例](models/full_model.py)把 5 个输入值映射到 4 个中间值，再产生 3 个输出。[Worker](distributed/worker.py) 负责计算和本地证明流程，[协调器](distributed/master.py)转发激活值、检查相邻切片的交接并记录耗时。下方的性能实验另用[可配置的八层网络](models/configurable_model.py)。
+
+## 证明覆盖范围与请求延迟
+
+下表取自 [P1 原始数据](metrics/advanced_experiments.json)中无故障的 8 切片记录。计时从 Worker 就绪后开始，包含一次请求依次经过各切片的耗时。
+
+| 生成证明的切片 | 请求耗时 | 其中生成证明耗时 | 相对全量的请求耗时降幅 |
+| --- | ---: | ---: | ---: |
+| 8 / 8 | 12,139.24 ms | 11,447.86 ms | 基线 |
+| 4 / 8 | 6,264.66 ms | 5,801.53 ms | 48.39% |
+| 2 / 8 | 3,760.52 ms | 3,638.14 ms | 69.02% |
+
+每种配置只有一次正常运行记录。耗时下降伴随证明覆盖范围缩小，不能由此推断各配置提供相同的保证。4 切片实验也说明了为什么要看实际数量。目标比例为 25% 和 50% 时，程序都选择了首尾两个切片。
+
+在仓库根目录运行下面的命令即可读取 4 切片和 8 切片的记录。只需要 Python 标准库。
+
+```sh
+python scripts/summarize_results.py
+```
+
+## 运行两层示例
+
+原实验使用 Windows 和 Python 3.13。以下命令在已安装 Miniconda 的 PowerShell 中运行。首次运行 EZKL 可能需要联网获取参数。脚本会写入本地模型和 `metrics/` 结果，建议使用新克隆的工作目录。
 
 ```powershell
-# 1. 安装 Miniconda
-winget install --id Anaconda.Miniconda3 -e --silent
-
-# 2. 安装依赖
-$PYTHON = "C:\Users\$env:USERNAME\AppData\Local\miniconda3\python.exe"
-& $PYTHON -m pip install ezkl torch onnx onnxscript psutil fastapi uvicorn requests onnxruntime
+git clone https://github.com/YaoleWu/Distributed_inference_system_under_ZKP.git
+cd Distributed_inference_system_under_ZKP
+conda create -n zkp-demo python=3.13 -y
+conda activate zkp-demo
+python -m pip install -r requirements.txt
+python scripts/run_single_machine_demo.py
+python scripts/run_stage2.py
 ```
 
-### 运行
+第一个脚本导出两份 ONNX 切片并写入 [latest_run.json](metrics/latest_run.json)。第二个脚本在本机端口 8001 和 8002 启动两个 Worker，写入 [stage2_latest.json](metrics/stage2_latest.json)。仓库中保留的第二阶段样例带有故障注入，直接运行上面的命令默认走正常流程。
 
-```powershell
-$env:PYTHONIOENCODING = "utf-8"
-$PYTHON = "C:\Users\$env:USERNAME\AppData\Local\miniconda3\python.exe"
+## 其他实验
 
-# 阶段 1：单机验证
-& $PYTHON -u scripts/run_single_machine_demo.py
+| 问题 | 运行脚本 | 记录 |
+| --- | --- | --- |
+| 切片数量如何影响耗时？ | [2、4、8 切片](scripts/run_experiments.py) | [基础实验](metrics/stage3_experiments.json) |
+| 哪些切片生成证明？ | [P1 与 P3](scripts/run_advanced_experiments.py) | [覆盖率与故障样例](metrics/advanced_experiments.json) |
+| 不同可见性模式的成本如何？ | [P2](scripts/run_p2_experiment.py) | [每种模式三次](metrics/p2_visibility_modes.json) |
+| 如何比较数值误差和跨片传递？ | [P4 与 P6](scripts/run_p4_p6_experiment.py) | [测量记录](metrics/p4_p6_results.json) |
 
-# 阶段 2：分布式推理 (2 Workers + Master)
-& $PYTHON -u scripts/run_stage2.py
-
-# 阶段 3：实验 (2/4/8 切片 × 正常/故障)
-& $PYTHON -u scripts/run_experiments.py
-
-# P1+P3：选择性验证 + 多攻击实验
-& $PYTHON -u scripts/run_advanced_experiments.py
-
-# P2：隐私模式对比
-& $PYTHON -u scripts/run_p2_experiment.py
-```
-
-## 项目结构
-
-```
-├── common/                  # 共享工具层
-│   └── utils.py             #   EZKL 初始化/prove/verify、哈希、内存监测
-│
-├── distributed/             # 分布式推理层
-│   ├── worker.py            #   Worker FastAPI 服务 (/infer, /infer_light)
-│   └── master.py            #   Master 调度 + 三层校验
-│
-├── models/                  # 模型层
-│   ├── full_model.py        #   阶段1 两层FC模型
-│   └── configurable_model.py#   可配置N层模型 (支持2/4/8切片)
-│
-├── scripts/                 # 运行脚本
-│   ├── run_single_machine_demo.py    # 阶段1
-│   ├── run_stage2.py                 # 阶段2 一键启动
-│   ├── run_experiments.py            # 阶段3 基础实验
-│   ├── run_advanced_experiments.py   # P1+P3 综合实验
-│   ├── run_p2_experiment.py          # P2 隐私模式
-│   └── run_p4_p6_experiment.py       # P4保真度+P6 ZK链
-│
-├── metrics/                 # 实验结果 (JSON)
-├── survey/                  # 开题报告 + 参考文献
-├── DEVELOPMENT_REPORT.md    # 环境配置指南
-└── PROJECT_PLAN.md          # 完整开发计划 + 安全模型
-```
-
-## 技术栈
-
-| 组件 | 技术 | 版本 |
-|---|---|---|
-| 运行时 | Python (Miniconda) | 3.13 |
-| ZKP 引擎 | EZKL (Halo2/PLONK/KZG) | 23.0.5 |
-| 模型框架 | PyTorch | 2.10.0 |
-| 模型格式 | ONNX | 1.20.1 |
-| 推理引擎 | onnxruntime | 1.24.3 |
-| 通信层 | FastAPI + uvicorn | 0.135.1 |
-| 监控 | psutil + time | — |
-
-## 实验结果摘要
-
-### 选择性验证 (P1)
-
-| 切片数 | 验证率 | 端到端(ms) | 开销降低 | 检测率 |
-|:---:|:---:|---:|:---:|:---:|
-| 8 | 100% | 12,139 | — | 100% |
-| 8 | 50% | 6,265 | **49%** | 100% |
-| 8 | 25% | 3,761 | **68%** | 100% |
-
-### 隐私模式 (P2)
-
-| 模式 | proof(ms) | 开销倍数 |
-|:---:|---:|:---:|
-| all_public | 5,575 | 1.0× |
-| hashed (Poseidon) | 10,579 | 1.90× |
-| private | 5,294 | 0.95× |
-
-### 多攻击场景 (P3) — 全部 100% 检测
-
-tamper / skip / random / replay × {100%, 50%} 验证率
-
-## 文档
-
-- [DEVELOPMENT_REPORT.md](DEVELOPMENT_REPORT.md) — 环境配置、使用说明、FAQ
-- [PROJECT_PLAN.md](PROJECT_PLAN.md) — 开发计划、安全模型、检测概率推导、威胁模型
-
-## 参考
-
-- [DSperse: Targeted Verification in ZKML](https://arxiv.org/abs/2508.06972)
-- [EZKL Documentation](https://docs.ezkl.xyz/)
-- [EZKL Python Bindings](https://pythonbindings.ezkl.xyz/en/stable/)
+项目参考 [DSperse](https://arxiv.org/abs/2508.06972) 和 [EZKL](https://docs.ezkl.xyz/)。
